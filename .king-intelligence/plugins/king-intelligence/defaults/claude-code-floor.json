@@ -1,0 +1,4 @@
+{
+  "_comment": "The oldest Claude Code version the toolkit stays quiet about. A member running an older one gets a note at most once a day telling their Claude to help them update (scripts/claude-code-version.mjs). Set it to a version EVERY install type can reach (the npm stable channel, which the desktop app and Homebrew follow), never the newest release: a member who updates correctly must not be told again the next day. Raise it at a release by reading the stable channel.",
+  "floor": "2.1.330"
+}

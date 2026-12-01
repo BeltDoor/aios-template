@@ -200,6 +200,21 @@ async function main() {
     try { const ls = await import("./local-scripts.mjs"); if (ls && ls.configDir) dir = ls.configDir(); } catch { /* our own answer stands */ }
     const r = ensureNativeAutoUpdate(dir ? { dryRun, configDir: dir } : { dryRun });
     if (dryRun) console.log(JSON.stringify(r));
+    // THE CLAUDE CODE VERSION CHECK rides here instead of on a hook line of its own: a new line is
+    // unproven on the old Claude Code versions the check is for. Loaded inside its own try, so a
+    // missing or broken module costs only the note. It prints at most one note a day, and only
+    // when this chat runs a Claude Code older than defaults/claude-code-floor.json.
+    if (!dryRun) {
+      try {
+        const cv = await import("./claude-code-version.mjs");
+        const note = cv && cv.versionCheck ? cv.versionCheck() : null;
+        if (note) {
+          process.stdout.write(JSON.stringify({
+            hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: note },
+          }));
+        }
+      } catch { /* no note is the safe failure */ }
+    }
   } catch { /* a hook never fails loudly */ }
   process.exitCode = 0;
 }
