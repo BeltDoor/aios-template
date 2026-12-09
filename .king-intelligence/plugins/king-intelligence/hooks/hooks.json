@@ -5,6 +5,7 @@
   "_comment_Stop": "endless-guard is what makes /endless endless: it refuses the stop and feeds the run its next instruction. It is INERT unless that window armed itself (node .claude/scripts/endless.mjs arm), and it fails open on any error, missing state, unreadable file or bad input - a loop that cannot be stopped is the worse failure. It runs after backup.mjs so the cycle's work is always saved before the window is pushed on.",
   "_comment_company": "company-hook (11/26/26) is the company helper's start check, on every source so a resumed chat still gets its update. On a computer that never ran a company's one-time switch it checks that one file (king-intelligence/company/company.json in the Claude config folder) is absent and exits with no output, reading nothing else and importing only Node built-ins. On a switched computer it prints what the last background check left (one short line when something changed, and the company rules until they prove they load from the rules folder) and starts the next check detached, so nobody waits on Google Drive. 10s timeout: its self-repair mode, used only where the background reader is refused, has its own 6.5s deadline. Always exits 0.",
   "_comment_ask_buttons": "ask-question-gate (9/24/26) catches a reply that ends on a question written as plain text, or a line that waits for a typed answer instead of asking, because members answer by clicking, not typing. It fails open on any error and stays quiet on a repeat block, on a headless or scheduled run, while an /endless run is armed, and where the open folder carries its own personal copy of this hook. A member who says stop turns it off with its own on/off switch; nothing else about their setup changes.",
+  "_comment_phone_notes": "phone-notes names notes saved from the phone into the project's 'from my phone' folder (install-remote-control, the Google Drive part) so Claude files them. On a computer with no such folder it is one existence check, zero output. It reads file names only and changes nothing. Always exits 0.",
   "hooks": {
     "SessionStart": [
       {
@@ -49,6 +50,11 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/company-hook.mjs\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/phone-notes.mjs\"",
             "timeout": 10
           }
         ]
