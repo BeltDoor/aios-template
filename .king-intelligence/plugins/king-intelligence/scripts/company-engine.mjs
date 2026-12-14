@@ -213,6 +213,18 @@ function contentHashOfDir(dir) {
     rel: f.rel, sha256: f.type === "f" ? sha256(fs.readFileSync(f.abs)) : `${f.type}:${readLink(f.abs)}`,
   })));
 }
+/** Give the owner write on every file and folder under dir (other bits kept). A Viewer's Drive
+ *  files are read-only, and a copy of one could not take the name rewrite (12/14/26). */
+function ownerWritable(dir) {
+  const top = fs.lstatSync(dir).mode & 0o7777;
+  if ((top | 0o700) !== top) fs.chmodSync(dir, top | 0o700);   // the rewrite puts a temp file here
+  for (const f of walkFiles(dir)) {
+    if (f.type !== "f" && f.type !== "d") continue;
+    const m = fs.lstatSync(f.abs).mode & 0o7777;
+    const want = m | (f.type === "d" ? 0o700 : 0o600);
+    if (want !== m) fs.chmodSync(f.abs, want);
+  }
+}
 function safeContentHash(dir) { try { return contentHashOfDir(dir); } catch { return null; } }
 /** The content hash this folder will have once one of its files holds `text` (nothing is written). */
 function contentHashWith(dir, rel, text) {
@@ -881,7 +893,8 @@ async function stepCopy(step, env, out) {
   const cached = env.cache ? env.cache.skill(`${step.group}/${step.folder}`, step.sig) : null;
   let r;
   if (cached) {
-    try { fs.cpSync(cached, stage, { recursive: true, errorOnExist: true, force: false }); r = { kind: "answer", answer: { ok: true } }; }
+    // A cache filled before 12/14/26 can hold a Viewer's read-only copies: the owner gets write back.
+    try { fs.cpSync(cached, stage, { recursive: true, errorOnExist: true, force: false }); ownerWritable(stage); r = { kind: "answer", answer: { ok: true } }; }
     catch { try { fs.rmSync(stage, { recursive: true, force: true }); } catch { /* left in staging */ } r = { kind: "answer", answer: { ok: false, why: "cache-copy" } }; }
   } else {
     r = await driveCall(ctx, "copy", { cloudRoot: ctx.cloudRoot, kind: "skill", src: step.handle, dest: stage, stagingRoot: env.run.dir }, Math.min(budgets(ctx).copyMs, left), env.mode);
@@ -914,7 +927,7 @@ async function stepCopy(step, env, out) {
   const md = path.join(stage, "SKILL.md");
   const text = fs.readFileSync(md, "utf8");
   const named = R.rewriteName(text, step.name);
-  if (named !== text) fs.writeFileSync(md, named);
+  if (named !== text) writeAtomic(md, named);   // replaced, never written in place: a read-only copy cannot stop it
   const contentHash = contentHashOfDir(stage);
   // Journal first: a run killed between the two renames is put back exactly by its hash.
   const prevAt = exists(target) ? atticFor(files, ctx, step.name) : null;
@@ -951,7 +964,7 @@ function stepRename(step, env) {
     if (changesMd) { const h = contentHashWith(from, "SKILL.md", rewrite); if (h) rec.renamedHash = h; }
     saveState(files, state, env.journal);
   }
-  if (changesMd) fs.writeFileSync(path.join(from, "SKILL.md"), rewrite);
+  if (changesMd) writeAtomic(path.join(from, "SKILL.md"), rewrite);   // replaced, never written in place
   fs.renameSync(from, to);
   env.local.skills[step.to] = lfBefore;
   delete env.local.skills[step.from];

@@ -32,7 +32,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
+  chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
   readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -248,6 +248,16 @@ function probe(job) {
  * skipped, so nothing can point the copy outside the folder or block it. An empty or missing
  * SKILL.md is a failed copy.
  */
+/** One file from Drive to the Mac, written fresh so nothing read-only comes along: a staff member
+ *  who can only view a company drive sees its files read-only, and a copy that kept that could
+ *  not take the engine's name rewrite (EACCES, 12/14/26). The owner can always write the copy; a
+ *  run bit the source had is kept. */
+function copyWritable(src, dest) {
+  const mode = (lstatSync(src).mode & 0o777) | 0o600;
+  writeFileSync(dest, readFileSync(src), { flag: "wx", mode });
+  chmodSync(dest, mode);   // the umask may have taken bits off
+}
+
 function copy(job) {
   const cloudRoot = need(job, "cloudRoot");
   const kind = need(job, "kind");
@@ -269,7 +279,7 @@ function copy(job) {
 
   if (kind === "rules") {
     if (!st.isFile()) return { ok: false, why: "not-a-file" };
-    copyFileSync(src, dest);
+    copyWritable(src, dest);
     const body = readFileSync(dest);
     if (body.length === 0) return { ok: false, why: "empty" };
     return { ok: true, files: 1, bytes: body.length, sha256: sha256(body) };
@@ -285,7 +295,7 @@ function copy(job) {
       const b = join(to, e.name);
       if (e.isDirectory()) walk(a, b);
       else if (e.isFile()) {
-        copyFileSync(a, b);
+        copyWritable(a, b);
         files++;
         bytes += statSync(b).size;
       }
