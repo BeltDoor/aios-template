@@ -1,0 +1,8 @@
+# Every door-server.mjs the toolkit has shipped, as sha256, newest first. One line each: checksum, then a note.
+# /install-always-on-server's "Refresh the door" compares a machine's installed door against this list: a
+# checksum on it is a door the toolkit shipped; one that is not was edited on that machine, so the refresh
+# stops and asks. tests/door-server-search.test.mjs fails when door-server.mjs changes and this list does not.
+2d7b6f1f93b2f600eee9847bb27fa127c978537896cd0a5ac9156b1a3e56af83 2026-12-20 search and job requests can no longer be read as options
+4badfac9c0dc15d90b6b4c1c996806f05063ac13100158087c38b7c829af290f 2026-11-02 one Claude job at a time (shared lock)
+032e9232918de631b0becdfeaff0d668308ceea95402f750a6ce5e3f506f3ea9 2026-08-25 path rules after the 8/25 attack
+6ad4da29f9953b99d222efc720401aa81aefb79afd26bcdbbe3f86e20283b58f 2026-08-25 first version

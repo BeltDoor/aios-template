@@ -81,9 +81,15 @@ const DENY = [
 ];
 
 // Extra folders the owner named as private (BRAIN_DOOR_DENY=folder1,folder2).
+// DENY_DIRS: the plain folder names among them, which search also leaves out of grep itself, so a large private
+// folder cannot fill the search's output and push real results out. The filter after grep stays as the backstop.
+const DENY_DIRS = [];
 for (const name of String(process.env.BRAIN_DOOR_DENY || '').split(',')) {
   const folder = name.trim().replace(/^\/+|\/+$/g, '');
   if (!folder) continue;
+  // grep reads an --exclude-dir value as a pattern: a name with * ? or [ would hide other folders, and the brain
+  // folder's own name would hide every file. Those stay out of grep; the after-filter (exact name) still hides them.
+  if (!/[/*?[]/.test(folder) && folder !== path.basename(ROOT)) DENY_DIRS.push(folder);
   const esc = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   DENY.push(new RegExp(`(^|\\/)${esc}(\\/|$)`));
 }
@@ -508,24 +514,42 @@ async function callTool(name, args) {
     }
     case 'search': {
       const scope = args.path ? safe(args.path).abs : ROOT;
+      // The query goes to grep after -e and the folder after --, so neither is ever read as a grep option
+      // (a search for "-he." once dropped file names, and the never-share list reads the file name).
+      // -H and --null put the exact file name before a NUL byte on every line; a name that is not inside the
+      // second-brain folder, or holds a line break, is dropped before the never-share list is checked.
+      const query = String(args.query ?? '');
+      if (!query) throw new Error('An empty search is refused. Type a word or phrase to search for.');
       const { out, code } = await run('grep', [
         '-rInE',
+        '-H',
+        '--null',
         '--binary-files=without-match',
         '--exclude-dir=.git',
         '--exclude-dir=node_modules',
         '--exclude-dir=personal',
+        '--exclude-dir=.ssh',
+        ...DENY_DIRS.map((d) => `--exclude-dir=${d}`),
         '--exclude=.env*',
         '-m', '3',
-        String(args.query),
+        '-e', query,
+        '--',
         scope,
       ]);
       if (code !== 0 && !out) return `No matches for: ${args.query}`;
-      const lines = out
-        .split('\n')
-        .filter(Boolean)
-        .filter((l) => !DENY.some((re) => re.test('/' + path.relative(ROOT, l.split(':')[0]).split(path.sep).join('/'))))
-        .slice(0, 60)
-        .map((l) => l.replace(ROOT + path.sep, ''));
+      const lines = [];
+      for (let at = 0; at < out.length && lines.length < 60;) {
+        const z = out.indexOf('\0', at);
+        if (z < 0) break;
+        const nl = out.indexOf('\n', z);
+        const end = nl < 0 ? out.length : nl;
+        const file = out.slice(at, z);
+        const rest = out.slice(z + 1, end);
+        at = end + 1;
+        if (/[\n\r]/.test(file) || !file.startsWith(ROOT + path.sep) || path.resolve(file) !== file) continue;
+        if (DENY.some((re) => re.test('/' + path.relative(ROOT, file).split(path.sep).join('/')))) continue;
+        lines.push((file + ':' + rest).replace(ROOT + path.sep, ''));
+      }
       return lines.length ? lines.join('\n') : `No matches for: ${args.query}`;
     }
     case 'write_file': {
@@ -544,7 +568,10 @@ async function callTool(name, args) {
       return `Edited ${rel}. It reaches the cloud backup on the next sync cycle.`;
     }
     case 'start_job': {
-      const prompt = String(args.prompt || '').trim();
+      // claude reads an argument that starts with "-" as one of its own settings, so a request that starts with
+      // a dash (a bulleted list, say) goes on with a plain first line in front and is read only as text.
+      const asked = String(args.prompt || '').trim();
+      const prompt = asked.startsWith('-') ? `Request:\n${asked}` : asked;
       if (!prompt) throw new Error('A prompt is required.');
       const id = startJob(prompt, Boolean(args.continue_thread));
       return `Job ${id} started, running in ${ROOT}. It keeps going whether or not this chat stays open. Check it with check_job("${id}").`;
