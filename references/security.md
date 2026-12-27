@@ -11,7 +11,7 @@ Your second brain folder holds real business data — customer names, deal notes
 Anything that lets a program act as you (an API key, an OAuth token, a vendor password) is a **secret**. Secrets get their own file: [`api-keys.md`](api-keys.md). The short version:
 
 - Secrets live in **environment variables** on your laptop, never in a file inside this folder.
-- If you ever paste a key into chat, I (Claude) stop, capture it to an env var, and tell you to rotate the old one — leaked secrets get cleaned up, not ignored.
+- You never paste a key into chat: you copy it, and I (Claude) save it from your clipboard without showing it. If one lands in chat anyway, I ask you to cancel it and make a new one — leaked secrets get cleaned up, not ignored.
 
 If you're not sure whether something counts as a secret, assume it does and ask me.
 

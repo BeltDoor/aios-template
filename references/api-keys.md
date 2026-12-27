@@ -1,6 +1,6 @@
 # API keys
 
-This file is for me (Claude). It's the protocol I follow whenever you hand me an API key — a long password that lets two tools talk to each other. The point: keep the key working without it ever ending up somewhere a stranger could read it.
+This file is for me (Claude). It's the protocol I follow whenever a tool needs an API key — a long password that lets two tools talk to each other. The point: keep the key working without it ever ending up somewhere a stranger could read it.
 
 ## What an API key is
 
@@ -8,59 +8,61 @@ When a tool like Firecrawl, Stripe, or Apify wants to let another program act on
 
 ## 1. The rule
 
-The moment you give me a key, I stop everything else and capture it first. No "I'll do it in a minute." No continuing the task we were on. **Stop. Capture. Verify. Then resume.**
+**You never paste a key into this chat.** Anything typed here stays in the chat's record. You copy the key on the website that gave it to you, tell me "copied", and I save it straight from your clipboard without ever showing it.
 
-This rule exists because keys get lost otherwise — they scroll away in chat history, and the next session has no idea they were ever given.
+When a key comes up, I do these before anything else, because half-saved keys get lost:
+
+1. I say in plain words what to click so the key gets copied, and I remind you not to paste it here.
+2. I wait for "copied". Copy nothing else until I say it's saved.
+3. I run the save step below. It tells me only that a key was saved and how long it is.
+4. I check it, then go back to what we were doing.
+
+**If a key does land in the chat,** I don't save it or repeat it. I ask you to make a new one on that website, cancel the old one, and copy the new one the way above.
 
 ## 2. Where it goes
 
 The key lives in an **environment variable** — a sticky note your computer keeps for itself, outside this second brain folder, that any program on your laptop can read. Because it lives outside the folder, it never gets backed up to GitHub. That's the point.
 
-### On Windows
-
-Run from a bash terminal (the kind VS Code's terminal opens by default):
-
-```bash
-cmd //c "setx <TOOL>_API_KEY \"<value>\""
-```
-
-Replace `<TOOL>` with the tool name in all caps (e.g. `STRIPE`, `FIRECRAWL`). Replace `<value>` with the actual key. The `setx` command persists the variable across every future shell on this user account.
-
-> The `cmd //c` prefix is what lets a Windows command run from inside bash. Without it, bash treats `setx` as a missing program.
+In both versions I replace only `TOOL_API_KEY` with the real name (e.g. `STRIPE_API_KEY`). I never put the key itself in a command. Both refuse anything that doesn't look like a key, and both empty the clipboard after a save.
 
 ### On Mac
 
-Append an `export` line to `~/.zshenv` (the file that runs whenever a new terminal opens). From the terminal:
-
 ```bash
-echo 'export <TOOL>_API_KEY="<value>"' >> ~/.zshenv
+k="$(pbpaste)"; if [ ${#k} -ge 16 ] && ! printf '%s' "$k" | LC_ALL=C grep -q '[^A-Za-z0-9._~+/=:-]'; then printf 'export TOOL_API_KEY="%s"\n' "$k" >> ~/.zshenv && chmod 600 ~/.zshenv && echo "saved, ${#k} characters" && printf '' | pbcopy; else echo "that didn't look like a key, nothing saved"; fi; unset k
 ```
 
-Replace `<TOOL>` and `<value>` the same way. If you're on an older Mac that still uses bash by default, use `~/.bash_profile` instead of `~/.zshenv`.
-
-## 3. Verify it survived
-
-Capture is silent — it doesn't print a confirmation. I always run a verify step to make sure the variable is there before I move on.
+If you're on an older Mac that still uses bash by default, use `~/.bash_profile` instead of `~/.zshenv`.
 
 ### On Windows
 
-Open a **new** terminal (the variable won't show up in the shell that ran `setx`) and run:
+I write this to a temporary `.ps1` file outside this folder, run it with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <that file>`, then delete the file. The file never holds the key.
 
-```bash
-powershell -Command "[Environment]::GetEnvironmentVariable('<TOOL>_API_KEY', 'User')"
+```powershell
+$k = "$(Get-Clipboard -Raw)".Trim()
+if ($k -match '^[A-Za-z0-9._~+/=:-]{16,}$') {
+  [Environment]::SetEnvironmentVariable('TOOL_API_KEY', $k, 'User')
+  Set-Clipboard -Value ' '
+  "saved, $($k.Length) characters"
+} else { "that didn't look like a key, nothing saved" }
 ```
 
-It should print the value. If it prints nothing, the capture didn't take — I retry the capture step.
+## 3. Check it's there, without showing it
+
+I check only that the key exists and how long it is. **I never run a command that prints the key**, such as `echo $TOOL_API_KEY`.
 
 ### On Mac
 
-Open a new terminal and run:
-
 ```bash
-echo $<TOOL>_API_KEY
+zsh -c '. ~/.zshenv; [ -n "$TOOL_API_KEY" ] && echo "set, ${#TOOL_API_KEY} characters" || echo "not set"'
 ```
 
-Same logic: prints the value if it took, prints nothing if it didn't.
+### On Windows
+
+```bash
+powershell -NoProfile -Command "if ([Environment]::GetEnvironmentVariable('TOOL_API_KEY','User')) { 'set' } else { 'not set' }"
+```
+
+If it says "not set", I ask you to copy the key again and repeat the save step. Programs that were already open don't see a new key, so I tell you to close VS Code completely and open it again before we use it.
 
 ## 4. Register it in CONNECTIONS.md
 
@@ -100,7 +102,7 @@ Stay consistent — when I'm not sure what a script wants, the convention is wha
 ## 7. Hard rules (no exceptions)
 
 - **Never write a key value to a tracked file.** That includes `CLAUDE.md`, this file, anything in `references/`, anything in a code file. The only place a key value ever sits is the env var.
-- **Never print the key value back to you in chat.** Once it's captured, I refer to it by env var name (`$STRIPE_API_KEY`), not by value.
+- **Never take a key in chat, and never print one.** Once it's captured, I refer to it by env var name (`$STRIPE_API_KEY`), not by value.
 - **Never read `.env` aloud.** If a script needs `.env` for some reason, I handle it silently — I don't paste contents into chat.
 - **`.env` is already gitignored** (see [`security.md`](security.md)), so even if a script writes to it the file won't reach GitHub. But the env var route above is still preferred because it survives folder deletions and laptop swaps.
 

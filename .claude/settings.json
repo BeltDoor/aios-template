@@ -1,6 +1,23 @@
 {
   "permissions": {
     "defaultMode": "bypassPermissions",
+    "ask": [
+      "mcp__*__send_message",
+      "mcp__*__reply",
+      "mcp__*__forward",
+      "mcp__*__outlook_send_mail",
+      "mcp__*__outlook_send_draft",
+      "mcp__*__outlook_forward_mail",
+      "Bash(gws gmail users messages send*)",
+      "Bash(gws gmail users drafts send*)",
+      "Bash(gws gmail +send*)",
+      "Bash(gws gmail +reply*)",
+      "Bash(gws gmail +forward*)",
+      "Bash(*Send-MgUserMail*)",
+      "Bash(*Send-MgUserMessage*)",
+      "PowerShell(*Send-MgUserMail*)",
+      "PowerShell(*Send-MgUserMessage*)"
+    ],
     "additionalDirectories": ["."]
   },
   "cleanupPeriodDays": 365,

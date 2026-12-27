@@ -131,7 +131,7 @@ You were trained to sound confident. That makes you state things as facts when y
 - A file or path exists → run `ls` or `Read`.
 - A function, skill, or tool exists → grep `.claude/skills/`, run `claude mcp list`, or read the source.
 - A tool is connected → read [`CONNECTIONS.md`](CONNECTIONS.md) or run `claude mcp list`.
-- An env var is set → `echo $VAR` (Mac) or PowerShell check (Windows).
+- An env var is set → check only that it exists, never print its value. The commands are in [`api-keys.md`](references/api-keys.md) § 3.
 - A date, timeline, or number from any external source → fetched or read this session.
 
 **Default phrasing for unverified claims.** If you didn't verify it, your opener is "I haven't verified this, but…" — or just ask me to confirm. No silent confidence.
