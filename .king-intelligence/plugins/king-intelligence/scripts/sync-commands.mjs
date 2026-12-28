@@ -33,12 +33,16 @@
  * 1h throttle makes the extra firings free no-ops.
  */
 
-import { readFileSync, writeFileSync, mkdirSync, unlinkSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, readFileSync, writeFileSync, mkdirSync, unlinkSync, existsSync, statSync } from "node:fs";
 // The delete rules live in their own module so they can be tested without a member machine.
 import { looksLikeOurStub, stubsToRemove, shouldRetireFlatStub } from "./stub-rules.mjs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
+// Where the member's connection lives, and how their key stays out of a folder others can open (12/27/26).
+import { alone, connectHere, daysConnected, forget, holdsKey, isConnectedHere, otherKeys, ownKey, putBack, sharedKind, stepAside, stillThere, takeKeyOut, worksHere } from "./door-home.mjs";
+import { keyFromMcpJson } from "./project-key.mjs";
 
 const DOOR_HOST = "members.king-intelligence.com";
 const DOOR_PATH = "/api/mcp";
@@ -50,6 +54,9 @@ const DOOR_PATH = "/api/mcp";
 // where someone can already set environment variables is a machine they already own, so
 // this adds no exposure. Unset in normal use.
 const DOOR_BASE = process.env.KI_DOOR_URL || `https://${DOOR_HOST}${DOOR_PATH}`;
+// The address written into the member's own connection. Always the members site, except that a test
+// may name a stand-in on this computer, which is also the only other place door-header.mjs answers.
+const DOOR_ENTRY = /^http:\/\/127\.0\.0\.1:\d+\/api\/mcp$/.test(process.env.KI_DOOR_URL || "") ? process.env.KI_DOOR_URL : `https://${DOOR_HOST}${DOOR_PATH}`;
 /**
  * Matched to the door's own cache, not picked (8/27/26). The door holds its skill list
  * for five minutes, so checking more often than that cannot learn anything new, and
@@ -76,18 +83,9 @@ const STATE_REL = join(".claude", "commands", ".ki-stubs.json");
  */
 const COMMAND_NS = "king-intelligence";
 
+/** The key in the folder's own connection. One reader for every script: it takes a file a Windows editor saved. */
 function doorToken(root) {
-  try {
-    const cfg = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
-    for (const server of Object.values(cfg?.mcpServers ?? {})) {
-      const url = String(server?.url ?? "");
-      if (!url.includes(DOOR_HOST + DOOR_PATH)) continue;
-      const auth = String(server?.headers?.Authorization ?? "");
-      const m = auth.match(/^Bearer\s+(.+)$/i);
-      if (m) return m[1].trim();
-    }
-  } catch {}
-  return null;
+  try { return keyFromMcpJson(readFileSync(join(root, ".mcp.json"), "utf8"))?.token || null; } catch { return null; }
 }
 
 /** The member's own switched-off list, from the plugin's settings file. */
@@ -177,7 +175,17 @@ function stubBody(name, description) {
  */
 
 
+/**
+ * What the library said about each key this time: "live" (it lists skills), "dead" (it refuses the key, or
+ * lists nothing, which is how it answers a membership that ended), or "unknown" (no usable answer: act on nothing).
+ */
+const verdicts = new Map();
+async function keyState(key) {
+  if (!verdicts.has(key)) await fetchSkillList(key);
+  return verdicts.get(key);
+}
 async function fetchSkillList(token) {
+  verdicts.set(token, "unknown");
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 8000);
   try {
@@ -187,10 +195,13 @@ async function fetchSkillList(token) {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "prompts/list" }),
       signal: ctrl.signal,
     });
+    if (res.status === 401) verdicts.set(token, "dead");
     if (res.status !== 200) return null; // 401 / 5xx / anything odd = could not check = do nothing
     const body = await res.json();
     const prompts = body?.result?.prompts;
-    return Array.isArray(prompts) ? prompts : null;
+    if (!Array.isArray(prompts)) return null;
+    verdicts.set(token, prompts.length ? "live" : "dead");
+    return prompts;
   } catch {
     return null;
   } finally {
@@ -199,68 +210,38 @@ async function fetchSkillList(token) {
 }
 
 /**
- * ZERO-TOUCH MIGRATION (8/27/26). An existing member's machine already holds a
- * working portal token: it is baked into the marketplace URL the plugin
- * installs from. So a member who has never seen the connect block does not need
- * to paste anything, and Jacob does not need a migration wave. If this folder is
- * a real managed second brain and the machine's own token answers the door, the
- * hook writes the .mcp.json itself.
+ * ZERO-TOUCH CONNECTION (8/27/26, rebuilt 12/27/26). An existing member's machine already holds
+ * a working portal token: it is baked into the marketplace URL the plugin installs from. So a
+ * member who has never seen the connect block does not need to paste anything. If this folder is a
+ * real managed second brain and the machine's own token answers the door, the hook connects it.
  *
- * Three hard gates, in order, and all three must hold:
- *   1. the second-brain trio must exist here (the same gate backup.mjs uses), so
- *      a .mcp.json can never land in some unrelated folder;
- *   2. the token must be portal-shaped (a GitHub-PAT or free-starter machine has
- *      none, and is left alone exactly as the kill switch leaves it);
- *   3. the door must ANSWER for that token first. A dead or revoked token never
- *      gets written to disk, so this can never plant a broken connection.
- * An existing .mcp.json is MERGED, never overwritten: other servers survive, and
- * a server already named king-intelligence is left exactly as the member has it.
+ * NO KEY IS EVER WRITTEN INTO A FOLDER. Until 12/27/26 this wrote the member's key into the
+ * folder's .mcp.json, and in a folder on a shared drive every coworker could read it. The
+ * connection now goes into the person's own Claude Code settings, for this folder only, and holds
+ * no key: door-home.mjs says how. That holds for every folder, not only the ones we can tell are
+ * shared, because no check can know who else opens a folder.
  *
- * Honest limit: Claude Code asks the member once whether to trust a project MCP
- * server, so the first session after this writes still needs one click from them.
+ * Three gates, in order, and all three must hold:
+ *   1. the second-brain trio must exist here (the same gate backup.mjs uses), or the folder's
+ *      .mcp.json already names us without a key (a shared folder we cleaned);
+ *   2. the token must be portal-shaped (a GitHub-PAT or free-starter machine has none, and is
+ *      left alone exactly as the kill switch leaves it);
+ *   3. the door must ANSWER for that token first, so this can never plant a broken connection.
  */
-function machineToken() {
-  try {
-    const km = JSON.parse(
-      readFileSync(join(homedir(), ".claude", "plugins", "known_marketplaces.json"), "utf8")
-    );
-    const url = km?.["king-intelligence"]?.source?.url || "";
-    const m = url.match(/^https:\/\/([^@/]+)@members\.king-intelligence\.com\/marketplace\.git$/);
-    return m ? decodeURIComponent(m[1]) : null;
-  } catch {
-    return null;
-  }
-}
-
 function isManagedBrain(root) {
   return ["CLAUDE.md", "SKILLS.md", "CONNECTIONS.md"].every((f) =>
     existsSync(join(root, f))
   );
 }
 
-/** Add our server to .mcp.json without disturbing anything already in it. */
-function writeConnection(root, token) {
-  const path = join(root, ".mcp.json");
-  let cfg = {};
-  try {
-    if (existsSync(path)) cfg = JSON.parse(readFileSync(path, "utf8")) || {};
-  } catch {
-    return false; // unreadable or not JSON: never clobber a file we cannot parse
-  }
-  if (!cfg.mcpServers || typeof cfg.mcpServers !== "object") cfg.mcpServers = {};
-  if (cfg.mcpServers["king-intelligence"]) return false; // member already has one
-  cfg.mcpServers["king-intelligence"] = {
-    type: "http",
-    url: `https://${DOOR_HOST}${DOOR_PATH}`,
-    headers: { Authorization: `Bearer ${token}` },
-  };
-  try {
-    writeFileSync(path, JSON.stringify(cfg, null, 2) + "\n");
-    ensureIgnored(root);
-    return true;
-  } catch {
-    return false;
-  }
+/** What the folder's .mcp.json says about us: "key", "no-key" (our line, no key in it), "theirs" or null. */
+function folderLine(root) {
+  let s;
+  try { s = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8").replace(/^\uFEFF/, ""))?.mcpServers?.["king-intelligence"]; }
+  catch { return existsSync(join(root, ".mcp.json")) ? "theirs" : null; } // unreadable: never act on a guess
+  if (!s) return null;
+  if (doorToken(root)) return "key";
+  return s.url === `https://${DOOR_HOST}${DOOR_PATH}` ? "no-key" : "theirs";
 }
 
 /**
@@ -331,7 +312,11 @@ function ensureIgnored(root) {
  * with the one thing that fixes it. Said ONCE and then never again, because a message
  * that repeats every session is a message people learn to scroll past.
  */
+let spoke = false;
 function noticeOnce(root, text, key = "door") {
+  // One line per session start: a second JSON answer would make both unreadable to Claude Code.
+  // The one held back is not marked as said, so it comes at the next start.
+  if (spoke) return;
   // Kept beside the plugin's own data, NOT in the member's repo. Anything written
   // under .claude/commands rides into their backup as a stray file, and a marker that
   // exists only to stop us repeating ourselves is not their business. Falls back to
@@ -351,6 +336,7 @@ function noticeOnce(root, text, key = "door") {
   } catch {
     return; // cannot remember having said it, so do not say it
   }
+  spoke = true;
   try {
     process.stdout.write(
       JSON.stringify({
@@ -373,6 +359,118 @@ function onLegacyGitHubLane() {
   }
 }
 
+/** A short mark for a folder, so a notice about one folder never silences the same notice for another. */
+const folderMark = (root) => createHash("sha256").update(root).digest("hex").slice(0, 12);
+
+/**
+ * How often connecting this folder has failed, and whether it is too soon to try again. A try takes a
+ * few seconds of somebody's morning, so after the first they get rarer: five minutes, an hour, a day.
+ * Noted BEFORE a try, so one that is cut off counts too.
+ */
+const tryFile = (root) => join(process.env.CLAUDE_PLUGIN_DATA || join(root, ".claude", "commands"), `.ki-connect-try-${folderMark(root)}`);
+const triesSoFar = (root) => { try { return statSync(tryFile(root)).size; } catch { return 0; } };
+const tooSoon = (root) => {
+  // With no key in the folder nothing works until this does, so there it never waits longer than the first gap.
+  const gaps = doorToken(root) ? [THROTTLE_MS, 36e5, 864e5] : [THROTTLE_MS];
+  try { return Date.now() - statSync(tryFile(root)).mtimeMs < gaps[Math.min(triesSoFar(root), gaps.length) - 1]; } catch { return false; }
+};
+const noteTry = (root) => { try { mkdirSync(dirname(tryFile(root)), { recursive: true }); appendFileSync(tryFile(root), "."); } catch { /* then it just tries again */ } };
+const forgetTries = (root) => { try { unlinkSync(tryFile(root)); } catch { /* none */ } };
+
+/**
+ * A folder a drive app keeps in step may be one person's alone, on two computers. Taking the key out
+ * reaches the other computer too, and one still on an older toolkit needs that key until it has updated
+ * itself (about a day of use). So there the key goes a week after this computer stopped needing it. Where
+ * other people are known to be on the folder it goes at once.
+ */
+const WAIT_DAYS = 7;
+
+// ---- what a member is told, each once. No line ever holds a key. ----
+const CONNECTED =
+  "Tell the user, once, in plain words: their King Intelligence skills now come from their membership " +
+  "rather than living on this computer, and this folder has been connected for them automatically. It " +
+  "takes effect the next time they open Claude here. Nothing is needed from them.";
+// "live" is left out for a membership that has ended: the key still leaves the folder, but no skill runs on it.
+const movedHome = (live) =>
+  "Tell the user, once, in plain words: a King Intelligence key was taken out of this folder's settings, " +
+  "because other people may be able to open the folder. It now stays on this computer. " +
+  (live ? "Their skills keep working here. If a King Intelligence command does not answer in this window, " +
+  "closing Claude and opening it again fixes that. " : "") + "If other people could open this folder before today, they can ask King " +
+  "Intelligence for a new key, because older copies of the folder may still hold this one. Do not open the " +
+  "settings files to check.";
+const stillInFolder = (live) =>
+  "Tell the user, once, in plain words: other people may be able to open this folder, and a King " +
+  "Intelligence key is still in one of its settings files because it could not be moved automatically. " +
+  (live ? "Their skills keep working. " : "") + "They should tell King Intelligence, who will sort it out with them. Do not " +
+  "open or print those files: that would put the key in this chat.";
+const SOMEONE_ELSES_KEY =
+  "Tell the user, once, in plain words: a second working King Intelligence key, not this computer's, sits in " +
+  "the settings of this shared folder. It was left alone, because it is most likely a coworker's connection. " +
+  "When that person opens this folder with an up-to-date toolkit it moves to their own computer by itself. " +
+  "If nobody knows whose it is, they should tell King Intelligence. Do not open or print those files.";
+const NEW_KEY_IN_FOLDER =
+  "Tell the user, once, in plain words: the King Intelligence key kept on this computer no longer works, and a " +
+  "working one, either their own new key or a coworker's, sits in this folder's settings, where other people " +
+  "may be able to see it. The skills run on that one for now. They should tell King Intelligence, who will " +
+  "sort out this computer's key with them. Do not open or print those files.";
+const NOT_CONNECTED =
+  "Tell the user, once, in plain words: this folder's King Intelligence skills run on each person's own key, " +
+  "kept on their own computer, and this computer has none yet, so the King Intelligence commands will not " +
+  "answer here. They should ask King Intelligence to connect this computer. Nothing else here is affected.";
+const OLD_LANE =
+  "Tell the user, once, in plain words: their King Intelligence skills now come from " +
+  "their membership rather than being installed on this computer, and this computer is " +
+  "still set up the old way, so the skills have stopped working here. The fix takes a " +
+  "minute: open https://members.king-intelligence.com/system, copy the connection block " +
+  "shown there, and ask Claude to save it as .mcp.json in this folder. Do not attempt " +
+  "the fix without them.";
+const OLD_LANE_SHARED =
+  "Tell the user, once, in plain words: their King Intelligence skills now come from " +
+  "their membership rather than being installed on this computer, and this computer is " +
+  "still set up the old way, so the skills have stopped working here. Other people may be " +
+  "able to open this folder, so their personal connection must not be saved in it: they " +
+  "should ask King Intelligence to connect this computer with them.";
+
+/** Was the library asked for this folder in the last five minutes? */
+const quiet = (root) => Date.now() - readState(root).lastSync < THROTTLE_MS;
+/** Is any of these keys live right now? */
+async function anyLive(keys) {
+  for (const k of keys) if ((await keyState(k)) === "live") return true;
+  return false;
+}
+
+/**
+ * Connect this folder through the person's own settings and, where others may open it, take their key
+ * out of it. Returns the key to use from here on, or null when the folder's own connection still stands.
+ */
+async function keepKeyHome(root, own, shared) {
+  const mark = folderMark(root);
+  const inFolder = () => shared && holdsKey(root, own);
+  putBack(root);
+  let connected = isConnectedHere(root), justProven = false;
+  if (connected && !(await stillThere(root, DOOR_ENTRY))) { forget(root); connected = false; }
+  if (!connected) {
+    if (tooSoon(root)) return null;
+    if ((await keyState(own)) !== "live") return null; // an ended key connects too, and would hide one that works
+    noteTry(root);
+    connected = justProven = await connectHere(root, DOOR_ENTRY);
+    if (connected) { forgetTries(root); if (!inFolder()) noticeOnce(root, CONNECTED, "connected"); }
+    // Said only after three failed tries, so one bad moment on the network never worries anyone.
+    else { if (triesSoFar(root) >= 3 && inFolder()) noticeOnce(root, stillInFolder(true), "key-left-" + mark); return null; }
+  }
+  if (shared === "shared" && !quiet(root) && (await anyLive(otherKeys(root, own)))) noticeOnce(root, SOMEONE_ELSES_KEY, "key-other-" + mark);
+  const state = inFolder() && (shared === "shared" || daysConnected(root) >= WAIT_DAYS) && !tooSoon(root) ? await keyState(own) : "unknown";
+  if (state !== "unknown") {
+    // Asked now, not remembered: after this the private connection is the only one there is.
+    if (justProven || (await worksHere(root, DOOR_ENTRY))) {
+      forgetTries(root);
+      if (takeKeyOut(root, own)) { noteTry(root); noticeOnce(root, stillInFolder(state === "live"), "key-left-" + mark); }
+      else noticeOnce(root, movedHome(state === "live"), "key-moved-" + mark);
+    } else noteTry(root);
+  }
+  return own;
+}
+
 async function main() {
   const root = process.cwd();
 
@@ -383,62 +481,35 @@ async function main() {
   let token = doorToken(root);
   const state = readState(root);
 
-  // The ignore rule and the untrack have to run for EVERY member who has a connection
-
-  // file, not only the ones this script just created one for. They were reachable only
-
-  // from the write path, which is skipped the moment a token already exists, so the
-
-  // members whose keys were already being committed were exactly the ones it could not
-
-  // reach (audit, 8/28/26).
-
+  // The ignore rule and the untrack have to run for EVERY member who has a key in this
+  // folder: the members whose keys were already being committed are exactly the ones a
+  // write-path-only call could not reach (audit, 8/28/26).
   if (token) ensureIgnored(root);
 
-
-  if (!token && isManagedBrain(root)) {
-    // Not connected yet, but this IS a second brain: try the machine's own token.
-    const own = machineToken();
-    if (own && (await fetchSkillList(own)) !== null) {
-      if (writeConnection(root, own)) {
-        token = own;
-        // TELL THEM, because the next thing they see is a question they did not ask for.
-        //
-        // Writing the connection is only half the migration: Claude Code will not use a
-        // project server until the member approves it once, and until they do their
-        // commands do nothing. Said nothing, a member meets an unexplained prompt about
-        // trusting a server they never set up, and the safe-looking answer is no.
-        //
-        // Found 8/28/26, hours after the skill-less version published: the one member who
-        // had taken it had never once reached the door, and this silence is the most
-        // likely reason. Every other member takes the same update over the following days.
-        noticeOnce(
-          root,
-          "Tell the user, once, in plain words: their King Intelligence skills now come from " +
-            "their membership rather than living on this computer, and this folder has been " +
-            "connected for them automatically. Claude will ask them once whether to use the " +
-            "King Intelligence connection; saying yes is what they want, and until they do, " +
-            "their commands will not do anything. Nothing else is needed from them.",
-          "connected"
-        );
-      }
-    }
+  const own = ownKey();
+  const line = folderLine(root);
+  const shared = own ? sharedKind(root) : null;
+  // A DEAD KEY ON THIS COMPUTER (replaced, or its membership ended), settled before anything else and by
+  // asking, never by remembering: the folder's own connection holds a different key, the library says this
+  // computer's is dead and that one is live. Then the folder's is the one that has to answer, so nothing
+  // private may stand in front of it.
+  if (own && token && token !== own && !quiet(root) && (await keyState(own)) === "dead" && (await keyState(token)) === "live") {
+    const inCharge = await alone(root, () => stepAside(root, DOOR_ENTRY));
+    if (inCharge === "folder" && shared) noticeOnce(root, NEW_KEY_IN_FOLDER, "key-new-" + folderMark(root));
+  }
+  // This folder is ours to connect when it is a second brain nobody connected yet, or when others may
+  // open it and it names us: there each person runs on their own key, never on a coworker's.
+  const unconnected = line === "no-key" || (isManagedBrain(root) && line === null);
+  // One we connected before is looked after wherever it is: a private connection hides the folder's own.
+  if (own && (unconnected || isConnectedHere(root) || (shared && (line === "key" || holdsKey(root, own))))) {
+    token = (await alone(root, () => keepKeyHome(root, own, shared))) || token || (isConnectedHere(root) ? own : null);
   }
   if (!token) {
     // Nothing to connect them with. If this is a real second brain on the old GitHub
     // lane, their skills have just stopped and they deserve to be told why.
     if (isManagedBrain(root) && onLegacyGitHubLane()) {
-      noticeOnce(
-        root,
-        "Tell the user, once, in plain words: their King Intelligence skills now come from " +
-          "their membership rather than being installed on this computer, and this computer is " +
-          "still set up the old way, so the skills have stopped working here. The fix takes a " +
-          "minute: open https://members.king-intelligence.com/system, copy the connection block " +
-          "shown there, and ask Claude to save it as .mcp.json in this folder. Do not attempt " +
-          "the fix without them.",
-        "old-lane"
-      );
-    }
+      noticeOnce(root, sharedKind(root) ? OLD_LANE_SHARED : OLD_LANE, "old-lane");
+    } else if (!own && line === "no-key") noticeOnce(root, NOT_CONNECTED, "not-connected-" + folderMark(root));
     return; // not on the door: never write into an unrelated folder
   }
 

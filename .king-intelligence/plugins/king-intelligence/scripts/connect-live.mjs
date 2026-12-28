@@ -380,7 +380,15 @@ async function main() {
   }
 
   // ---- 1. the key in this folder ---------------------------------------------------------------
-  const found = liveUrlFromFolder(projectDir);
+  let found = liveUrlFromFolder(projectDir);
+  // KEYS LIVE ON PEOPLE'S OWN COMPUTERS NOW (12/27/26). The toolkit leaves our line in .mcp.json without a
+  // key, so a folder like that is a member's, not a free download. The key is then this computer's own,
+  // when it has one: the library it is already registered with.
+  const perPerson = !found && (() => { try { return new URL(readJson(path.join(projectDir, ".mcp.json")).mcpServers[LIVE].url).hostname.toLowerCase() === PORTAL_HOST; } catch { return false; } })();
+  if (perPerson) {
+    const own = parseLiveUrl(liveMarket(readMarkets())?.url);
+    if (own) found = { url: own.url, via: "this computer" };
+  }
   if (found) {
     const m = found.url.match(/^https?:\/\/([^@/\s]+)@/);
     secret = m ? m[1] : null;
@@ -402,6 +410,12 @@ async function main() {
       out.verdict = "live";
       out.version = state.row.version || null;
       line("Toolkit", `the live toolkit from your personal library is installed${out.version ? ` (${out.version})` : ""}`);
+      return finish();
+    }
+    // A keyed member's folder on a computer with no key: the free starter would be the wrong answer.
+    if (perPerson && !keyWasMissed) {
+      out.verdict = "live-failed";
+      line("Toolkit", "this folder belongs to a King Intelligence member, and this computer is not connected to it yet. Ask King Intelligence to connect this computer");
       return finish();
     }
     // THE STARTER COUNTS ONLY WHEN IT IS PROVEN USABLE HERE (round-3 review): Claude Code's own
