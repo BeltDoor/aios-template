@@ -772,7 +772,13 @@ try {
         else if (!haveBudget()) {
           noteFailure("budget", { code: "the session-start budget ran out before the update itself" });
         } else {
-          const r = runCli(["plugin", "update", "king-intelligence@king-intelligence"], CAP_UPDATE);
+          // A second copy gets only what is left of this start's time, with room to write down why it stopped.
+          let ran = 0;
+          const one = (args) => (ran++ === 0 ? runCli(args, CAP_UPDATE)
+            : haveBudget() ? runCli(args, Math.min(CAP_UPDATE, budgetLeft() - RESERVE_MS))
+            : { ok: false, status: null, signal: null, code: "the session-start budget ran out before the second copy", tail: "", bin: null, how: null, ms: 0 });
+          const id = "king-intelligence@king-intelligence";
+          const r = cli && cli.updateEveryCopy ? cli.updateEveryCopy(one, configDir(), id, process.cwd()) : one(["plugin", "update", id]);
           if (r.ok) { applied = true; clearFailure(); }
           else noteFailure("apply-update", withDiag(r));
         }

@@ -192,7 +192,10 @@ async function main() {
       const j = readJson(path.join(plugins, "installed_plugins.json"));
       const m = j && j.plugins && typeof j.plugins === "object" ? j.plugins : j;
       let e = m && typeof m === "object" ? m[PLUGIN_ID] : null;
-      if (Array.isArray(e)) e = e[0];
+      // With a copy for the computer and one for this folder, the older one is the answer (12/28/26).
+      const here = cli && cli.copiesHere ? cli.copiesHere(cfg, PLUGIN_ID, process.cwd()).filter((r) => isVersion(r.version)) : [];
+      if (here.length) e = here.reduce((a, b) => (semverGt(a.version, b.version) ? b : a));
+      else if (Array.isArray(e)) e = e[0];
       if (!e || typeof e !== "object") return null;
       if (e.installPath && !exists(e.installPath)) return null;
       return isVersion(e.version) ? e.version : null;
@@ -225,7 +228,8 @@ async function main() {
       if (ir.ok && v.installed === v.catalog) applied = "installed";
       else applyFailed = ir;
     } else if (semverGt(v.catalog, v.installed)) {
-      const ur = run(["plugin", "update", PLUGIN_ID], CAP_INSTALL);
+      const one = (args) => run(args, CAP_INSTALL);
+      const ur = cli && cli.updateEveryCopy ? cli.updateEveryCopy(one, cfg, PLUGIN_ID, process.cwd()) : one(["plugin", "update", PLUGIN_ID]);
       v = versions();
       if (ur.ok && v.installed === v.catalog) applied = "updated";
       else if (v.installed === v.catalog) applied = "updated"; // the CLI grumbled but the file says it landed

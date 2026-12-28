@@ -23,7 +23,7 @@
 // Nothing here ever throws out of an export, and nothing here reaches the network by itself.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, readdirSync, readlinkSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -415,6 +415,30 @@ export function runClaude(args, timeoutMs, opts = {}) {
     how: bin.how,
     ms: Date.now() - startedAt,
   };
+}
+
+/**
+ * The copies of one plugin that count in this folder (12/28/26). A computer often holds two: one for the
+ * whole computer and one a folder's own settings added. Copies that belong to other folders are left out.
+ */
+export function copiesHere(configDir, id, dir) {
+  const same = (a, b) => { const n = (p) => { let r = path.resolve(String(p)); try { r = realpathSync.native(r); } catch { /* as written */ } return process.platform === "linux" ? r : r.toLowerCase(); }; return n(a) === n(b); };
+  try {
+    const rows = JSON.parse(readFileSync(path.join(configDir, "plugins", "installed_plugins.json"), "utf8")).plugins[id];
+    return (Array.isArray(rows) ? rows : [rows]).filter((r) => r && typeof r === "object" && (r.scope === undefined || r.scope === "user" || (r.projectPath && same(r.projectPath, dir))));
+  } catch { return []; }
+}
+
+/**
+ * Update every one of them. "claude plugin update" with no scope moves only one: with two copies it moved
+ * the folder's, and Claude Code went on loading the computer's old one (found 12/28/26). `run` takes the
+ * arguments and answers like runClaude. The first failure is the answer.
+ */
+export function updateEveryCopy(run, configDir, id, dir) {
+  const scopes = [...new Set(copiesHere(configDir, id, dir).map((r) => r.scope || "user"))];
+  if (scopes.length < 2) return run(["plugin", "update", id]);
+  const all = scopes.map((s) => run(["plugin", "update", id, "--scope", s]));
+  return all.find((r) => !r.ok) || all[0];
 }
 
 /**

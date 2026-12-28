@@ -46,7 +46,7 @@ The marketplaces line prints each King Intelligence marketplace's name and the h
 
 1. Refresh the catalog and update the plugin:
    - `claude plugin marketplace update king-intelligence`
-   - `claude plugin update king-intelligence@king-intelligence`
+   - `claude plugin update king-intelligence@king-intelligence --scope user`, then the same line with `--scope local`. A computer can hold one copy for everything and one for this folder, and an update moves only the one it names. "Not installed" from one of the two is fine; when both say it, run the line with no `--scope`.
 2. If this repo already has the local maintenance scripts (a sign the org migration has run), refresh them to the current plugin version so they never drift. This is a no-op for a client who hasn't run the migration yet:
 
    !`node "${CLAUDE_PROJECT_DIR}/.claude/scripts/ki-run.mjs" local-scripts.mjs refresh "${CLAUDE_PROJECT_DIR}" 2>/dev/null || node "${CLAUDE_PLUGIN_DATA}/scripts/ki-run.mjs" local-scripts.mjs refresh "${CLAUDE_PROJECT_DIR}" 2>/dev/null || node "${CLAUDE_PLUGIN_ROOT}/scripts/ki-run.mjs" local-scripts.mjs refresh "${CLAUDE_PROJECT_DIR}" 2>&1 || echo "KI_STEP_FAILED: no copy of the runner could be found in this folder, in the toolkit data folder, or in the toolkit folder this window opened on"`
